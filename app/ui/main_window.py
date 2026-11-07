@@ -282,13 +282,25 @@ class RenderWorker(QThread):
     def _run(self):
         code = self.code
         for attempt in range(1, self.MAX_ATTEMPTS + 1):
-            ok, msg = validator.check(code, self.scene_name)
-            if not ok:
+            # 渲染前必须过静态检查；修完还要再查一遍 —— 修复本身也可能失败
+            # （比如输出被截断）。不复查就直接渲染，等于白跑一次 manim：
+            # v1.1.0 的一次实跑里，第 3 次尝试就是这么在语法错上白等了二十秒。
+            fixes = 0
+            while True:
+                ok, msg = validator.check(code, self.scene_name)
+                if ok:
+                    break
                 self.log.emit(f"[静态检查] {msg}")
+                if fixes >= 2:
+                    self.log.emit("[静态检查] 修了两次仍未通过，停止重试")
+                    self.done.emit(False, None, "静态检查未通过（自动修复也未能修好）")
+                    return
                 fixed = self._auto_fix(code, msg)
                 if fixed is None:
-                    break
+                    self.done.emit(False, None, "静态检查未通过，且无法自动修复")
+                    return
                 code = fixed
+                fixes += 1
             self.log.emit(f"===== 渲染尝试 {attempt}/{self.MAX_ATTEMPTS} ({self.quality}) =====")
             ok, mp4, output = renderer.render(code, self.scene_name,
                                               self.quality, log_cb=self.log.emit,

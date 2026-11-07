@@ -171,6 +171,10 @@ def _build_env(log) -> dict:
     if extra_dirs:
         env["PATH"] = os.pathsep.join(extra_dirs) + os.pathsep + env.get("PATH", "")
     env["PYTHONIOENCODING"] = "utf-8"
+    # 打包成 windowed exe 后，bootloader 会先接管标准流，此时单靠
+    # PYTHONIOENCODING 不一定生效（实测中文会变成 "Ǻ 뷴" 这类乱码）；
+    # PYTHONUTF8 是从解释器层面开 UTF-8 模式，两个一起给才稳。
+    env["PYTHONUTF8"] = "1"
     # 注入"子进程静默"补丁（sitecustomize 会被解释器自动导入）
     env["PYTHONPATH"] = os.pathsep.join(
         p for p in (_NOWINDOW_SITE_DIR, env.get("PYTHONPATH", "")) if p)

@@ -242,6 +242,12 @@ FIX_USER_TEMPLATE = """下面这个 Manim 脚本渲染失败，请修复。
 
 Scene 类名必须保持为：{scene_name}
 
+输出要求（很重要）：
+· 输出**完整**脚本 —— 从第一行 import 到文件最后一行，一段都不能漏。
+· 不要用 "# ...（其余不变）"、省略号、片段来偷懒；漏掉的代码会被当成删除，
+  下一次渲染报的错只会更奇怪。
+· 只改与报错相关的部分，其余保持原样。
+
 --- 代码 ---
 {code}
 --- 报错信息（尾部） ---
@@ -315,6 +321,10 @@ _LAYOUT_RULE = r"""【布局与防重叠】
 11. 不要给多个元素写死同一批坐标；确需坐标时，同一时刻任意两个文本/公式的中心距不得小于 1.0。
 12. 同一时刻最多 3 个文字元素：标题 to_edge(UP, buff=0.4)、图形居中、解说 to_edge(DOWN, buff=0.4)，三条水平带互不侵占。
 13. 解说换行用 Transform/FadeTransform 原地替换，不要新建 Text 叠上去；长句 .scale(0.6~0.75) 或手动分行（单行不超过 18 字）。
+14. always_redraw 的对象（跟随参数重画的曲线/点/线段）不能直接塞进 FadeOut 的 VGroup：
+    它们每帧都在重建自身，清场时 manim 的逐层插值会对不上，报
+    "zip() argument 2 is shorter than argument 1" 然后整支片子渲染失败。
+    清场时先对它们逐个 clear_updaters()，再单独 FadeOut；或者干脆 self.remove(...) 掉。
 """
 
 _OUTPUT_RULE = """【输出格式】

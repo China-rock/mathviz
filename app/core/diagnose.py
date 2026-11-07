@@ -189,6 +189,18 @@ def diagnose(error_text: str, code: str = "") -> list[Diagnosis]:
             "用「🛠 代码修改模式」描述报错让它修；多数是 np.array 与 float 混用。",
             hit(["broadcast"]) or ""))
 
+    # 13) 清场时动态对象还在变（always_redraw 的经典坑）
+    if ("zip() argument 2 is shorter" in t
+            or "shorter than argument" in low):
+        out.append(Diagnosis(
+            "清场时动态对象还在变",
+            "always_redraw 生成的对象每一帧都在重画自己。把它塞进 FadeOut 的 VGroup 一起淡出时，"
+            "manim 要按“对象树”逐层插值，而它正在重建（曲线点数随参数变、某个分支返回空对象），"
+            "两边的树对不上，就报 zip 长度不一致 —— 整支片子在这里断掉。",
+            "清场前先把动态对象停下来：对每个 always_redraw 对象调用 clear_updaters() 再 FadeOut；"
+            "或者干脆不淡出它们，直接 self.remove(dot, line, curve)。",
+            _scene_line(code, "FadeOut") or ""))
+
     return out[:_max]
 
 

@@ -14,6 +14,13 @@ class LLMError(Exception):
     pass
 
 
+# 脚本类输出（生成 / 修复 / 改写）的长度上限。
+# DeepSeek 单次输出上限是 8192；用 4096 时，一份 12000 字符的脚本
+# 修复后会被切在半路 —— 重新渲染只会报 "'(' was never closed"，
+# 让人以为是 AI 写错了代码，其实是输出被截断。
+CODE_MAX_TOKENS = 8192
+
+
 class NoMathContentError(LLMError):
     """文档里没有该学科可可视化的知识点（可能文档内容与该学科无关）。"""
 
@@ -42,7 +49,15 @@ def chat(system: str, user: str, temperature: float = 0.7, max_tokens: int = 409
         )
     except Exception as e:  # 网络错误、鉴权错误等统一包装
         raise LLMError(f"DeepSeek 调用失败: {e}") from e
-    content = resp.choices[0].message.content
+    choice = resp.choices[0]
+    content = choice.message.content
+    if getattr(choice, "finish_reason", None) == "length":
+        # 绝不能把半截脚本当成品往下传：截断处往往少一个右括号，
+        # 下游静态检查只会报"第 N 行 '(' 未闭合"，看着像 AI 写错了代码，
+        # 实际上是被长度上限切断了（debug 过一整晚的那种坑）。
+        raise LLMError(
+            f"模型输出达到长度上限（max_tokens={max_tokens}）被截断，内容不完整。"
+            "请重试；脚本过长时可先删减几段再让它改")
     if not content:
         raise LLMError("DeepSeek 返回了空内容")
     return content.strip()
@@ -73,6 +88,10 @@ def strip_code_fence(text: str) -> str:
     m = re.search(r"```(?:python)?\s*\n(.*?)```", text, re.DOTALL)
     if m:
         text = m.group(1)
+    elif text.startswith("```"):
+        # 围栏没闭合 = 输出在后半截被切了。至少剥掉开头那行，
+        # 否则静态检查会先指着 "```python" 报语法错，把真正的问题藏起来。
+        text = re.sub(r"^```[\w-]*[ \t]*\r?\n?", "", text, count=1)
     return text.strip()
 
 
@@ -213,16 +232,20 @@ def generate_script(title: str, description: str, level: str,
         plan=plan.strip() or "（无 —— 请自行安排合理的教学叙事结构）",
         context=context[:4000] or "（无）", scene_name=scene_name,
     )
-    return strip_code_fence(chat(pack.generate_system, user, temperature=0.6))
+    return strip_code_fence(chat(pack.generate_system, user,
+                                 temperature=0.6, max_tokens=CODE_MAX_TOKENS))
 
 
 def fix_script(code: str, error_tail: str, scene_name: str,
                domain: str = DEFAULT_DOMAIN) -> str:
+    """按报错修脚本。必须给足输出长度 —— 修复要吐回整份脚本，
+    11877 字符的脚本按 4096 token 上限必然被腰斩（v1.1.0 踩过的坑）。"""
     pack = get_pack(domain)
     user = prompt.FIX_USER_TEMPLATE.format(
         scene_name=scene_name, code=code, error_tail=error_tail[-3500:]
     )
-    return strip_code_fence(chat(pack.fix_system, user, temperature=0.2))
+    return strip_code_fence(chat(pack.fix_system, user,
+                                 temperature=0.2, max_tokens=CODE_MAX_TOKENS))
 
 
 def revise_script(code: str, request: str, scene_name: str,
@@ -231,4 +254,5 @@ def revise_script(code: str, request: str, scene_name: str,
     user = prompt.REVISE_USER_TEMPLATE.format(
         scene_name=scene_name, code=code, request=request
     )
-    return strip_code_fence(chat(prompt.REVISE_SYSTEM, user, temperature=0.4))
+    return strip_code_fence(chat(prompt.REVISE_SYSTEM, user,
+                                 temperature=0.4, max_tokens=CODE_MAX_TOKENS))
