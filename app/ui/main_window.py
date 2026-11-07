@@ -15,7 +15,8 @@ from PySide6.QtGui import (QAction, QDesktopServices, QKeySequence, QPixmap,
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox,
                                QComboBox, QDialog, QFileDialog, QFrame,
-                               QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QGridLayout, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea,
@@ -3190,10 +3191,27 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "正在忙", "有任务正在运行，等它结束后再载入。")
             return
         entry = entries[row]
+        self._adopt_history_topic(entry)      # 载入历史 = 进入这个知识点的对话
         if self._apply_cached_entry(entry, {"title": entry.title,
                                             "description": entry.description}):
             self.point_list.clearSelection()
             self._log(f"[历史] 已载入「{entry.title}」（{entry.summary()}）")
+
+    def _adopt_history_topic(self, entry):
+        """从「历史成果」载入时，把当前对话的主题切到这个知识点上。
+
+        不切的话 chat_topic 还停在空值（刚启动时就是空的）：接着点「生成脚本」，
+        标题取不到主题、只能退回兜底名「自定义动画」，于是同一个知识点在缓存里
+        多出一条无名条目 —— 2026-11-07 用户实报正是这个路径。
+        """
+        title = (entry.title or "").strip()
+        if not title or title == self.chat_topic:
+            return
+        self._archive_current_chat()
+        self.chat_topic = title
+        self._reset_chat(greeting=False)
+        self._append_chat("system", f"载入历史成果：{title}")
+        self._refresh_chat_combo()
 
     def _history_menu(self, pos):
         item = self.history_list.itemAt(pos)
@@ -3207,10 +3225,13 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         act_load = menu.addAction("载入这条成果")
         menu.addSeparator()
+        act_rename = menu.addAction("✏️ 改成正确的知识点名…")
         act_del = menu.addAction("删除这条缓存")
         chosen = menu.exec(self.history_list.viewport().mapToGlobal(pos))
         if chosen == act_load:
             self._on_history_activated(item)
+        elif chosen == act_rename:
+            self._retitle_entry(entry)
         elif chosen == act_del:
             ans = QMessageBox.question(
                 self, "删除缓存",
@@ -3222,6 +3243,30 @@ class MainWindow(QMainWindow):
                 cache.delete(entry.key)
                 self._refresh_history()
                 self._log(f"[缓存] 已删除「{entry.title}」")
+
+    def _retitle_entry(self, entry):
+        """把一条缓存改名（标题就是缓存主键，所以它是"挂到别的知识点下"）。
+
+        主要用于收拾历史遗留的「自定义动画」这类兜底名 —— 也方便手滑取错名的场合。
+        目标名字下已有条目时合并：脚本用这条的，成片谁有留谁。
+        """
+        name, okc = QInputDialog.getText(
+            self, "改缓存名",
+            "这条成果真正属于哪个知识点？\n"
+            "（名字下已有旧条目时会合并：脚本用这条的，成片谁有留谁）",
+            text=entry.title)
+        if not okc:
+            return
+        name = (name or "").strip()
+        if not name or name == entry.title:
+            return
+        if cache.retitle(entry.key, name):
+            self._refresh_history()
+            self._refresh_point_marks()
+            self._log(f"[缓存] 已把「{entry.title}」改名为「{name}」")
+        else:
+            QMessageBox.warning(self, "改名失败",
+                                "这条缓存的脚本是空的，没法搬（或新旧名字等价）。")
 
     def _show_cache_stats(self):
         st = cache.stats()
@@ -3492,6 +3537,9 @@ class MainWindow(QMainWindow):
         """手动开一场新对话：当前的收进下拉框，对话区清空。"""
         archived = self._archive_current_chat()
         self.chat_topic = ""
+        # 连「当前在做哪支脚本」也一并放下：否则新话题会被上一个知识点接走
+        # （_generate_subject 的兜底项就是它）
+        self.current_point_title = ""
         self._reset_chat(greeting=True)
         if archived:
             self._append_chat(
@@ -3728,6 +3776,12 @@ class MainWindow(QMainWindow):
             return topic, plan, ""
         if kp:
             return kp["title"], kp.get("description") or plan, kp.get("level", "")
+        # 兜底：编辑器里这支脚本本来就属于某个知识点（典型是从「历史成果」载入的），
+        # 接着生成第二版仍然算它的。少了这一层，标题会一路退到兜底名「自定义动画」，
+        # 缓存里就多出一条无名条目（2026-11-07 实报：同一知识点存成两条）。
+        loaded = (self.current_point_title or "").strip()
+        if loaded and loaded != "自由对话":
+            return loaded, plan, ""
         return "", plan, ""
 
     def on_generate(self):
@@ -3774,6 +3828,10 @@ class MainWindow(QMainWindow):
 
     def _start_generate(self, title: str, description: str, level: str):
         """标题定下来之后真正启动生成。"""
+        title = (title or "").strip()
+        if not title:
+            # 空标题绝不能写进缓存键：那会落成一条「自定义动画」，谁也认不出它是哪个知识点
+            title = (self.current_point_title or "").strip() or "自定义动画"
         self.current_point_title = title
 
         self._kp_counter += 1

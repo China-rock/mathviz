@@ -295,6 +295,43 @@ def stats() -> dict:
     }
 
 
+def retitle(key: str, new_title: str) -> bool:
+    """把一条缓存挂到正确的知识点名下（标题即主键，所以要连同目录一起搬）。
+
+    用途：早期版本偶发把某次生成的标题丢成「自定义动画」，那条成果其实属于
+    某个知识点。改名后它就成了那个知识点的缓存 —— 目标名字下已有条目时合并：
+    脚本用这条的，成片两边谁有留谁。
+    """
+    new_title = (new_title or "").strip()
+    src = CACHE_DIR / key
+    if not new_title or not (src / "meta.json").exists():
+        return False
+    meta = _read_meta(key)
+    if _normalize(meta.get("title", "")) == _normalize(new_title):
+        return False          # 名字没变，什么也不用做
+    new_key = entry_key(meta.get("domain", ""), new_title)
+    if new_key == key:
+        return False
+    entry = CacheEntry(
+        key=key, title=meta.get("title", ""),
+        domain=meta.get("domain", ""), description=meta.get("description", ""),
+        level=meta.get("level", ""), scene_name=meta.get("scene_name", ""),
+        video=meta.get("video"), created_at=meta.get("created_at", 0.0),
+        hits=int(meta.get("hits", 0)), last_hit=meta.get("last_hit", 0.0),
+        source=meta.get("source", "generate"),
+    )
+    code = entry.load_code()
+    plan = entry.load_plan()
+    if not code.strip():
+        return False          # 脚本是空的，搬过去也没内容，别顺手删掉原目录
+    save(entry.domain, new_title, entry.description, code,
+         scene_name=entry.scene_name, plan=plan, level=entry.level,
+         video=entry.video, source=entry.source)
+    import shutil
+    shutil.rmtree(src, ignore_errors=True)
+    return not src.exists()
+
+
 def delete(key: str) -> bool:
     """删除单条缓存。已归档在 media/ 里的成片不受影响。"""
     import shutil
