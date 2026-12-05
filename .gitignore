@@ -18,8 +18,10 @@ media/
 scenes/
 render_work/
 logs/
-cache/          # 生成结果缓存，可随时本地重建，不入库
-versions/       # 脚本版本快照（本地历史，不入库）
+# 生成结果缓存，可随时本地重建，不入库
+cache/
+# 脚本版本快照（本地历史，不入库）
+versions/
 *.mp4
 *.png
 *.gif
@@ -41,3 +43,11 @@ MathViz.exe
 # assets/ 里的应用图标必须入库（上面的 *.png 规则会误伤），否则别人克隆后窗口没图标
 !assets/*.png
 !assets/*.ico
+
+# --- WorkBuddy / AI 代理工具的工作目录（本地状态，不入库）---
+# 这一组是 WorkBuddy 会话在仓库里顺手生成的分组文件夹：项目记忆、任务登记、
+# 交接数据、临时草稿……换台机器会自动重建，提交了只会把私人工作痕迹带进公开仓库。
+.workbuddy/
+.box-agent/
+.box-agent-scratch/
+.office-raccoon/
