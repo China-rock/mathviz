@@ -1,24 +1,47 @@
-"""DeepSeek 调用封装：知识点提取 / 脚本生成 / 报错修复。"""
+"""模型调用封装：知识点提取 / 脚本生成 / 报错修复。
+
+所有请求走 OpenAI 兼容协议，供应商由 config 决定（见 providers.py）。
+换一家模型不改这里，只改配置。
+"""
 import json
 import re
 
 from openai import OpenAI
 
-from .config import (DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, MAX_COURSETEXT_CHARS,
-                     get_api_key)
-from . import prompt
+from . import config, prompt
 from .domains import DEFAULT_DOMAIN, get_pack
+
+# 脚本类输出（生成 / 修复 / 改写）的长度上限。
+# 取值统一走 config.code_max_tokens()：DeepSeek 8192，智谱 4096，本地模型更小。
+# 旧代码与测试仍引用 llm.CODE_MAX_TOKENS 这个名字，用模块级 __getattr__ 让它
+# 每次都取当前值 —— 直接赋值会在 import 时快照成 8192，切到别家后测试和日志
+# 里仍是旧数字，与真实发出的请求对不上。
+def __getattr__(name: str):
+    if name == "CODE_MAX_TOKENS":
+        return config.code_max_tokens()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# 端点不需要 Key 时（本地 Ollama / llama-server）占位用。
+# openai SDK 不接受空 api_key，但本地服务也不校验它。
+_NO_KEY_PLACEHOLDER = "not-needed"
+
+# 部分模型/网关不认 temperature（传了报 400），去掉后重试一次即可。
+# 判定必须同时提到 temperature 和"不支持"类词汇：只按 "invalid" 匹配会把
+# Invalid API key / invalid model 也误判成温度问题，白烧一次按量付费请求。
+_TEMP_UNSUPPORTED_HINTS = (
+    "unsupported", "not support", "unknown", "unexpected",
+    "invalid", "does not accept",
+)
+
+
+def _temperature_unsupported(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "temperature" in msg and any(h in msg for h in _TEMP_UNSUPPORTED_HINTS)
 
 
 class LLMError(Exception):
     pass
-
-
-# 脚本类输出（生成 / 修复 / 改写）的长度上限。
-# DeepSeek 单次输出上限是 8192；用 4096 时，一份 12000 字符的脚本
-# 修复后会被切在半路 —— 重新渲染只会报 "'(' was never closed"，
-# 让人以为是 AI 写错了代码，其实是输出被截断。
-CODE_MAX_TOKENS = 8192
 
 
 class NoMathContentError(LLMError):
@@ -26,29 +49,51 @@ class NoMathContentError(LLMError):
 
 
 def _client() -> OpenAI:
-    key = get_api_key()
+    p = config.current_provider()
+    key = config.get_api_key()
     if not key:
+        if p.requires_key:
+            raise LLMError(
+                f"未找到 {p.label} 的 API Key。请在「选项 → 模型」里填入，"
+                f"或设置环境变量 {' / '.join(p.key_env_names)}，"
+                f"或在 mathviz/.env 中写入 {p.key_env_names[0]}=..."
+            )
+        key = _NO_KEY_PLACEHOLDER
+    base = config.base_url()
+    if not base:
         raise LLMError(
-            "未找到 DeepSeek API Key。请设置环境变量 DEEPSEEK_API_KEY，"
-            "或在 mathviz/.env 中写入 DEEPSEEK_API_KEY=sk-..."
-        )
-    return OpenAI(api_key=key, base_url=DEEPSEEK_BASE_URL)
+            f"{p.label} 还没填端点地址（base_url）。"
+            "请在「选项 → 模型」里填一个以 /v1 结尾的 OpenAI 兼容地址。")
+    return OpenAI(api_key=key, base_url=base)
+
+
+def _completion(messages: list[dict], temperature: float, max_tokens: int):
+    """统一的请求出口：处理 temperature 不被支持时的降级重试。"""
+    client = _client()
+    p = config.current_provider()
+    kwargs = {"model": config.model(), "messages": messages,
+              "max_tokens": max_tokens}
+    if p.supports_temperature:
+        kwargs["temperature"] = temperature
+    try:
+        return client.chat.completions.create(**kwargs)
+    except Exception as e:
+        # 有些模型/网关不认 temperature，直接 400。这类错误与温度无关，
+        # 去掉它重试一次即可，不必让用户去改配置。
+        if "temperature" in kwargs and _temperature_unsupported(e):
+            kwargs.pop("temperature", None)
+            try:
+                return client.chat.completions.create(**kwargs)
+            except Exception as e2:
+                raise LLMError(f"{p.label} 调用失败: {e2}") from e2
+        raise LLMError(f"{p.label} 调用失败: {e}") from e
 
 
 def chat(system: str, user: str, temperature: float = 0.7, max_tokens: int = 4096) -> str:
-    client = _client()
-    try:
-        resp = client.chat.completions.create(
-            model=DEEPSEEK_MODEL,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-    except Exception as e:  # 网络错误、鉴权错误等统一包装
-        raise LLMError(f"DeepSeek 调用失败: {e}") from e
+    resp = _completion(
+        [{"role": "system", "content": system},
+         {"role": "user", "content": user}],
+        temperature, max_tokens)
     choice = resp.choices[0]
     content = choice.message.content
     if getattr(choice, "finish_reason", None) == "length":
@@ -59,26 +104,25 @@ def chat(system: str, user: str, temperature: float = 0.7, max_tokens: int = 409
             f"模型输出达到长度上限（max_tokens={max_tokens}）被截断，内容不完整。"
             "请重试；脚本过长时可先删减几段再让它改")
     if not content:
-        raise LLMError("DeepSeek 返回了空内容")
+        raise LLMError(f"{config.provider_label()} 返回了空内容")
     return content.strip()
 
 
 def chat_messages(system: str, messages: list[dict],
                   temperature: float = 0.7, max_tokens: int = 4096) -> str:
     """多轮对话版 chat：messages = [{"role": "user"/"assistant", "content": ...}]。"""
-    client = _client()
-    try:
-        resp = client.chat.completions.create(
-            model=DEEPSEEK_MODEL,
-            messages=[{"role": "system", "content": system}, *messages],
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-    except Exception as e:
-        raise LLMError(f"DeepSeek 调用失败: {e}") from e
-    content = resp.choices[0].message.content
+    resp = _completion(
+        [{"role": "system", "content": system}, *messages],
+        temperature, max_tokens)
+    choice = resp.choices[0]
+    content = choice.message.content
+    if getattr(choice, "finish_reason", None) == "length":
+        # 与 chat() 同理：半截对话历史比没有更糟，后面每轮都带着残缺上下文
+        raise LLMError(
+            f"模型输出达到长度上限（max_tokens={max_tokens}）被截断，内容不完整。"
+            "请重试；多轮对话过长时可先精简历史消息")
     if not content:
-        raise LLMError("DeepSeek 返回了空内容")
+        raise LLMError(f"{config.provider_label()} 返回了空内容")
     return content.strip()
 
 
@@ -157,7 +201,7 @@ def _parse_json_array(text: str, subject: str = "数学") -> list:
 def extract_points(course_text: str, domain: str = DEFAULT_DOMAIN) -> list[dict]:
     """课件文本 -> [{title, description, level}, ...]"""
     pack = get_pack(domain)
-    text = course_text[:MAX_COURSETEXT_CHARS]
+    text = course_text[:config.MAX_COURSETEXT_CHARS]
     raw = chat(pack.extract_system, text, temperature=0.3, max_tokens=3000)
     return _parse_json_array(raw, subject=pack.subject)
 
@@ -233,7 +277,7 @@ def generate_script(title: str, description: str, level: str,
         context=context[:4000] or "（无）", scene_name=scene_name,
     )
     return strip_code_fence(chat(pack.generate_system, user,
-                                 temperature=0.6, max_tokens=CODE_MAX_TOKENS))
+                                 temperature=0.6, max_tokens=config.code_max_tokens()))
 
 
 def fix_script(code: str, error_tail: str, scene_name: str,
@@ -245,7 +289,7 @@ def fix_script(code: str, error_tail: str, scene_name: str,
         scene_name=scene_name, code=code, error_tail=error_tail[-3500:]
     )
     return strip_code_fence(chat(pack.fix_system, user,
-                                 temperature=0.2, max_tokens=CODE_MAX_TOKENS))
+                                 temperature=0.2, max_tokens=config.code_max_tokens()))
 
 
 def revise_script(code: str, request: str, scene_name: str,
@@ -255,4 +299,4 @@ def revise_script(code: str, request: str, scene_name: str,
         scene_name=scene_name, code=code, request=request
     )
     return strip_code_fence(chat(prompt.REVISE_SYSTEM, user,
-                                 temperature=0.4, max_tokens=CODE_MAX_TOKENS))
+                                 temperature=0.4, max_tokens=config.code_max_tokens()))

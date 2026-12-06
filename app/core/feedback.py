@@ -58,12 +58,22 @@ _MAX_TAIL_TRIM = 24
 FEEDBACK_DIR = config.DATA_DIR / "feedback"
 INBOX_FILE = FEEDBACK_DIR / "inbox.jsonl"
 
-_KEY_RE = re.compile(r"sk-[A-Za-z0-9_\-]{6,}")
+# 别家的 Key 不长 sk- 开头。反馈码是发给别人的，漏一个就等于把使用者的额度
+# 送出去，所以宁可按"长得像密钥的串"多抹一些：
+#   - 智谱：<32位id>.<16位secret>
+#   - Google：AIza 开头 39 位
+#   - OpenRouter：sk-or-...（已被 sk- 规则覆盖）
+#   - 通用：32 位以上连续十六进制/字母数字（许多网关的自建 Key）
+_KEY_RES = (
+    re.compile(r"sk-[A-Za-z0-9_\-]{6,}"),
+    re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
+    re.compile(r"\b[0-9a-fA-F]{16,32}\.[A-Za-z0-9]{10,}\b"),
+    re.compile(r"\b(?:Bearer\s+)?[A-Za-z0-9_\-]{32,}\b"),
+)
 
 
-# ---------------------------------------------------------------- 脱敏
 def redact(text: str) -> str:
-    """抹掉不该外发的东西：API Key、用户名。
+    """抹掉不该外发的东西：API Key（含各家的格式）、用户名。
 
     宁可多抹：反馈的价值在于日志里的报错，而不在于知道使用者叫什么。
     """
@@ -75,7 +85,8 @@ def redact(text: str) -> str:
         key = ""
     if key and len(key) > 8:
         text = text.replace(key, "sk-***")
-    text = _KEY_RE.sub("sk-***", text)
+    for rx in _KEY_RES:
+        text = rx.sub("sk-***", text)
 
     # 路径里的用户名：C:\Users\zhangsan\... -> C:\Users\<用户>\...
     try:

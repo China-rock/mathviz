@@ -69,7 +69,7 @@ class ExtractWorker(QThread):
 
     def run(self):
         try:
-            self.log.emit("正在调用 DeepSeek 提取知识点……")
+            self.log.emit(f"正在调用 {config.provider_label()} 提取知识点……")
             points = llm.extract_points(self.text, self.domain)
             self.log.emit(f"提取到 {len(points)} 个知识点")
             self.done.emit(points)
@@ -91,7 +91,7 @@ class ChatWorker(QThread):
 
     def run(self):
         try:
-            self.log.emit("正在与 DeepSeek 确认呈现内容……")
+            self.log.emit(f"正在与 {config.provider_label()} 确认呈现内容……")
             reply = llm.plan_content(self.history, self.course_text, self.domain)
             self.done.emit(reply)
         except Exception as e:
@@ -116,7 +116,7 @@ class ReviseWorker(QThread):
                                      self.scene_name, self.domain)
             ok, msg = validator.check(code, self.scene_name)
             if not ok:
-                self.log.emit(f"静态检查未过（{msg}），请求 DeepSeek 自修复……")
+                self.log.emit(f"静态检查未过（{msg}），请求 {config.provider_label()} 自修复……")
                 code = llm.fix_script(code, msg, self.scene_name, self.domain)
                 ok, msg = validator.check(code, self.scene_name)
                 if not ok:
@@ -171,7 +171,7 @@ class GenerateWorker(QThread):
                 self.scene_name)
             ok, msg = validator.check(code, self.scene_name)
             if not ok:
-                self.log.emit(f"静态检查未过（{msg}），请求 DeepSeek 自修复……")
+                self.log.emit(f"静态检查未过（{msg}），请求 {config.provider_label()} 自修复……")
                 code = llm.force_scene_name(
                     llm.fix_script(code, msg, self.scene_name, self.domain),
                     self.scene_name)
@@ -327,7 +327,7 @@ class RenderWorker(QThread):
                 return
             tail = renderer.error_tail(output)
             if attempt < self.MAX_ATTEMPTS:
-                self.log.emit("渲染失败，尝试让 DeepSeek 修复脚本后重渲……")
+                self.log.emit(f"渲染失败，尝试让 {config.provider_label()} 修复脚本后重渲……")
                 fixed = self._auto_fix(code, tail)
                 if fixed is None:
                     break
@@ -340,7 +340,7 @@ class RenderWorker(QThread):
             return None
         try:
             fixed = llm.fix_script(code, error_text, self.scene_name, self.domain)
-            self.log.emit("[自动修复] DeepSeek 已返回修复版")
+            self.log.emit(f"[自动修复] {config.provider_label()} 已返回修复版")
             return fixed
         except Exception as e:
             self.log.emit(f"[自动修复失败] {e}")
@@ -405,7 +405,7 @@ class BatchWorker(QThread):
                                         scene_name, self.domain), scene_name)
                 ok, msg = validator.check(code, scene_name)
                 if not ok:
-                    self.log.emit(f"静态检查未过（{msg}），请求 DeepSeek 自修复……")
+                    self.log.emit(f"静态检查未过（{msg}），请求 {config.provider_label()} 自修复……")
                     code = llm.force_scene_name(
                         llm.fix_script(code, msg, scene_name, self.domain), scene_name)
                     ok, msg = validator.check(code, scene_name)
@@ -575,7 +575,7 @@ class DropZone(QFrame):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("MathViz — 课件转数学动画（DeepSeek × Manim）")
+        self.setWindowTitle(f"MathViz — 课件转数学动画（{config.provider_label()} × Manim）")
         self.resize(1440, 860)
 
         self.course_text = ""
@@ -725,7 +725,7 @@ class MainWindow(QMainWindow):
     def _first_run(self):
         """打包分发后第一次打开时，把"必须用户自己给的东西"补齐。
 
-        两件事：① DeepSeek Key（只能用户自己申请）② LaTeX（打不进安装包）。
+        两件事：① 模型 Key（只能用户自己申请）② LaTeX（打不进安装包）。
         开发环境这两样都齐，所以平时看不到任何弹窗。
         """
         if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
@@ -733,7 +733,7 @@ class MainWindow(QMainWindow):
         if not config.get_api_key():
             dlg = ApiKeyDialog(self, first_run=True)
             dlg.exec()          # 首次不能跳过：没有 Key 后面每一步都会失败
-            self._refresh_key_status()
+            self._refresh_provider_ui()
         maybe_notify_tex(self)
 
     # ---------- 当前标题（脚本与成片都用它命名）
@@ -1578,7 +1578,9 @@ class MainWindow(QMainWindow):
         except Exception:
             ver = "未安装（无法渲染）"
         latex = shutil.which("latex") or texenv.latex_dir() or "未找到"
-        return (f"MathViz {config.APP_VERSION}：课件 → DeepSeek → Manim 数学动画。\n"
+        return (f"MathViz {config.APP_VERSION}：课件 → {config.provider_label()} → Manim 数学动画。\n"
+                f"模型：{config.model()}\n"
+                f"端点：{config.base_url()}\n"
                 f"API Key 来源：{config.api_key_source()}\n"
                 f"Manim 版本：{ver}\n"
                 f"LaTeX：{latex}\n"
@@ -2190,12 +2192,18 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(config.OUTPUT_MEDIA_DIR)))
 
+    def _refresh_provider_ui(self):
+        """换供应商后同步标题栏与状态灯（只刷状态灯会留下旧招牌）。"""
+        self.setWindowTitle(
+            f"MathViz — 课件转数学动画（{config.provider_label()} × Manim）")
+        self._refresh_key_status()
+
     def _refresh_key_status(self):
         src = config.api_key_source()
         if config.get_api_key():
-            self.lbl_key.setText(f"🔑 DeepSeek Key：已就绪（{src}）")
+            self.lbl_key.setText(f"🔑 {config.provider_label()}：已就绪（{src}）")
         else:
-            self.lbl_key.setText("🔑 DeepSeek Key：未配置！请设环境变量 DEEPSEEK_API_KEY 或建 .env")
+            self.lbl_key.setText(f"🔑 {config.provider_label()}：未配置！请在「选项 → 模型」里填入 Key")
 
     # ---------- 工具
 
@@ -2583,7 +2591,7 @@ class MainWindow(QMainWindow):
             return
         if not config.get_api_key():
             QMessageBox.warning(self, "未配置 Key",
-                                "重新生成需要 DeepSeek API Key，请先配置。")
+                                f"重新生成需要 {config.provider_label()} 的 API Key，请先配置。")
             return
         text = self.chat_bubbles[idx][1]
         del self.chat_bubbles[idx + 1:]      # 只丢掉回复，提问留着
@@ -3593,7 +3601,7 @@ class MainWindow(QMainWindow):
             return
         if not config.get_api_key():
             QMessageBox.warning(self, "未配置 Key",
-                                "对话需要 DeepSeek API Key，请先配置（见帮助/README）。")
+                                f"对话需要 {config.provider_label()} 的 API Key，请先配置（见帮助/README）。")
             return
         self.chat_input.clear()
         if self.chk_revise.isChecked():
@@ -3714,7 +3722,7 @@ class MainWindow(QMainWindow):
             return
         if not config.get_api_key():
             QMessageBox.warning(self, "未配置 Key",
-                                "整合知识点要让 AI 排讲解顺序，请先配置 DeepSeek API Key。")
+                                f"整合知识点要让 AI 排讲解顺序，请先配置 {config.provider_label()} 的 API Key。")
             return
 
         topic = self._merged_topic(kps)

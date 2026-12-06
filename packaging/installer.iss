@@ -11,7 +11,7 @@
 ;     所以安装结束时检测一次，缺就引导去装。
 
 #define MyAppName "MathViz"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "MathViz"
 #define MyAppURL "https://miktex.org/download"
 #define MyAppExeName "MathViz.exe"

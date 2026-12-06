@@ -24,15 +24,21 @@ class SettingsDialog(QDialog):
         v = QVBoxLayout(self)
         v.setSpacing(10)
 
-        # ---- DeepSeek Key：打包版没有 .env 可手改，必须能在界面里配
-        g_key = QGroupBox("DeepSeek Key")
-        kv = QHBoxLayout(g_key)
+        # ---- 模型：Key 与供应商合在一处。打包版没有 .env 可手改，必须能在界面里配
+        g_key = QGroupBox("模型")
+        kv = QVBoxLayout(g_key)
+        row_p = QHBoxLayout()
+        row_p.addWidget(QLabel("当前供应商："))
+        self.lbl_provider = QLabel()
+        row_p.addWidget(self.lbl_provider, 1)
+        btn_key = QPushButton("更换模型 / 修改 Key…")
+        btn_key.clicked.connect(self._change_key)
+        row_p.addWidget(btn_key)
+        kv.addLayout(row_p)
         self.lbl_key = QLabel()
         self.lbl_key.setWordWrap(True)
-        kv.addWidget(self.lbl_key, 1)
-        btn_key = QPushButton("更改…")
-        btn_key.clicked.connect(self._change_key)
-        kv.addWidget(btn_key)
+        self.lbl_key.setEnabled(False)
+        kv.addWidget(self.lbl_key)
         v.addWidget(g_key)
 
         # ---- 外观：主题 + 字号（改完全局立即生效，不用重启）
@@ -120,17 +126,23 @@ class SettingsDialog(QDialog):
         v.addLayout(row_ok)
 
     def _refresh_key_label(self):
-        if config.get_api_key():
-            self.lbl_key.setText(f"已配置（来源：{config.api_key_source()}）")
+        p = config.current_provider()
+        self.lbl_provider.setText(f"{p.label}（{config.model()}）")
+        if not p.requires_key:
+            self.lbl_key.setText("这家不需要 API Key（本地运行）")
+        elif config.get_api_key():
+            self.lbl_key.setText(f"Key 已配置（来源：{config.api_key_source()}）")
         else:
-            self.lbl_key.setText("未配置 —— 生成与对话都用不了，点「更改…」填入")
+            self.lbl_key.setText("Key 未配置 —— 生成与对话都用不了，点右侧按钮填入")
 
     def _change_key(self):
         dlg = ApiKeyDialog(self, first_run=False)
         if dlg.exec():
             self._refresh_key_label()
             win = self.parent()
-            if hasattr(win, "_refresh_key_status"):
+            if hasattr(win, "_refresh_provider_ui"):
+                win._refresh_provider_ui()
+            elif hasattr(win, "_refresh_key_status"):
                 win._refresh_key_status()
 
     def load(self):

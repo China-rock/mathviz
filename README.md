@@ -53,9 +53,9 @@
 | [uv](https://docs.astral.sh/uv/) | 推荐 | 依赖安装比 pip 快一个量级，用 pip 也可以 |
 | LaTeX 发行版 | ✅ 渲染公式必需 | Windows 推荐 [MiKTeX](https://miktex.org/download)；Linux 用 TeX Live |
 | ffmpeg | 自动 | 由 `imageio-ffmpeg` 提供内置二进制，无需手动安装 |
-| DeepSeek API Key | ✅ | 在 [platform.deepseek.com](https://platform.deepseek.com/api_keys) 申请 |
+| 模型 API Key | ✅ | 默认 DeepSeek，在 [platform.deepseek.com](https://platform.deepseek.com/api_keys) 申请；也可换成 Kimi / 通义 / 智谱 / 本地 Ollama 等，见[换用其他模型](#换用其他模型) |
 
-技术栈：Python 3.12 · PySide6（Qt 桌面界面）· Manim CE（数学动画渲染）· DeepSeek API（脚本生成）· PyInstaller（打包）。
+技术栈：Python 3.12 · PySide6（Qt 桌面界面）· Manim CE（数学动画渲染）· 任意 OpenAI 兼容模型 API（脚本生成，默认 DeepSeek）· PyInstaller（打包）。
 
 > **⚠️ MiKTeX 安装时务必勾选 "Always install missing packages on the fly = Yes"**
 >
@@ -77,7 +77,7 @@ Typst 建议仅作为无法安装 LaTeX 时的降级方案。
 
 ```bash
 # 1. 克隆并进入项目目录
-git clone <仓库地址> mathviz
+git clone https://github.com/China-rock/mathviz.git mathviz
 cd mathviz
 
 # 2. 建虚拟环境（本机没有 3.12 时，uv 会自动下载）
@@ -97,21 +97,56 @@ python -m venv .venv
 
 ## 五、配置说明
 
-只需配一样东西——DeepSeek API Key。三选一，优先级从高到低：
+只需配一样东西——一个模型 API Key。默认用 DeepSeek，也可以换成别家。
+
+三选一，优先级从高到低：
 
 1. 环境变量：`DEEPSEEK_API_KEY=sk-...`
 2. 项目根目录建 `.env`：`cp .env.example .env`，填入 `DEEPSEEK_API_KEY=sk-...`
 3. Key 放在自定义名字的环境变量里时，在 `.env` 中登记变量名：
-   `DEEPSEEK_API_KEY_ENV_NAME=你的变量名`
+   `MATHVIZ_API_KEY_ENV_NAME=你的变量名`
 
 `.env` 已在 `.gitignore` 中，**不会**被提交。
+
+### 换用其他模型
+
+程序所有请求都走 OpenAI 兼容协议，所以换一家模型本质上只是换 `base_url` 和
+模型名。在「选项 → 模型 → 更换模型 / 修改 Key」里选，内置这几家：
+
+| 供应商 | 默认模型 | Key 变量名 |
+|---|---|---|
+| DeepSeek（默认） | `deepseek-chat` | `DEEPSEEK_API_KEY` |
+| Moonshot · Kimi | `moonshot-v1-32k` | `MOONSHOT_API_KEY` |
+| 通义千问 · DashScope | `qwen-plus` | `DASHSCOPE_API_KEY` |
+| 智谱 GLM | `glm-4.5` | `ZHIPU_API_KEY` |
+| 硅基流动 | `deepseek-ai/DeepSeek-V3` | `SILICONFLOW_API_KEY` |
+| OpenRouter | 按需填写 | `OPENROUTER_API_KEY` |
+| 本地 · Ollama | `qwen2.5-coder:14b` | 不需要 |
+| 自定义 | 自己填 | `MATHVIZ_API_KEY` |
+
+各家的 Key 按变量名分开存放，换供应商不会覆盖上一家的 Key，切回来还能用。
+「自定义」可以填任何 OpenAI 兼容端点（自建 vLLM、llama-server、代理网关），
+地址须以 `/v1` 结尾。
+
+> **换模型时注意输出长度上限**：生成和修复 Manim 脚本要一次吐回整份代码。
+> DeepSeek 上限是 8192 token，智谱是 4096，本地小模型通常更小。上限不够时
+> 脚本会被截断在半路，渲染只报一句 `'(' was never closed`，看着像 AI 写错了
+> 代码。程序已按供应商自动取值，手动覆盖请用 `MATHVIZ_CODE_MAX_TOKENS`。
+>
+> 另外，写 Manim 脚本对代码能力要求不低。参数量小的本地模型能跑通流程，但
+> 首次生成的失败率明显更高，会多消耗几轮自动修复。
 
 ### 环境变量一览
 
 | 变量 | 作用 | 默认值 |
 |---|---|---|
-| `DEEPSEEK_API_KEY` | DeepSeek API Key | 无，必需 |
-| `DEEPSEEK_API_KEY_ENV_NAME` | 可选。指定存放 Key 的自定义环境变量名（写在 `.env` 中） | — |
+| `DEEPSEEK_API_KEY` 等 | 对应供应商的 API Key，见上表 | 无，必需（本地模型除外） |
+| `MATHVIZ_PROVIDER` | 供应商 id：`deepseek` / `moonshot` / `dashscope` / `zhipu` / `siliconflow` / `openrouter` / `ollama` / `custom` | `deepseek` |
+| `MATHVIZ_BASE_URL` | 覆盖端点地址 | 取供应商默认值 |
+| `MATHVIZ_MODEL` | 覆盖模型名 | 取供应商默认值 |
+| `MATHVIZ_CODE_MAX_TOKENS` | 覆盖脚本类输出的 token 上限 | 取供应商默认值 |
+| `MATHVIZ_API_KEY_ENV_NAME` | 可选。指定存放 Key 的自定义环境变量名（写在 `.env` 中） | — |
+| `DEEPSEEK_API_KEY_ENV_NAME` | 同上，但**只对 DeepSeek 生效**（1.1.0 遗留键，仍可用） | — |
 | `MATHVIZ_WORK_DIR` | 自定义渲染工作目录，**路径必须无空格、无中文** | Windows 取 `%LOCALAPPDATA%\MathVizWork`，其他系统取临时目录下的 `MathVizWork` |
 
 ## 六、运行方式
@@ -305,7 +340,7 @@ mathviz/
 
 本项目由 WorkBuddy 生成，欢迎任何形式的参与：
 
-- **提建议 / 报问题**：在 GitHub 提 [Issue](https://github.com/China-rock)，或发邮件到 `china_rock676@163.com`
+- **提建议 / 报问题**：在 GitHub 提 [Issue](https://github.com/China-rock/mathviz/issues)，或发邮件到 `china_rock676@163.com`
 - **提交代码**：Fork → 建分支 → 跑通第九节的测试 → 提 Pull Request
 - **程序内反馈**：「帮助 → 问题反馈」可一键生成脱敏反馈码
   （自动抹去 API Key 与用户名），复制发给上面任一渠道即可，无需注册任何账号
