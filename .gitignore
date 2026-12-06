@@ -51,3 +51,6 @@ MathViz.exe
 .box-agent/
 .box-agent-scratch/
 .office-raccoon/
+
+# --- 参赛提交材料（含评审用测试 API Key，绝不入库）---
+submission/
