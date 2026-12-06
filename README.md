@@ -134,7 +134,7 @@ python -m venv .venv
 
 | 供应商 | 默认模型 | Key 变量名 |
 |---|---|---|
-| DeepSeek（默认） | `deepseek-chat` | `DEEPSEEK_API_KEY` |
+| DeepSeek（默认） | `deepseek-flash` | `DEEPSEEK_API_KEY` |
 | Moonshot · Kimi | `moonshot-v1-32k` | `MOONSHOT_API_KEY` |
 | 通义千问 · DashScope | `qwen-plus` | `DASHSCOPE_API_KEY` |
 | 智谱 GLM | `glm-4.5` | `ZHIPU_API_KEY` |
@@ -146,6 +146,11 @@ python -m venv .venv
 各家的 Key 按变量名分开存放，换供应商不会覆盖上一家的 Key，切回来还能用。
 「自定义」可以填任何 OpenAI 兼容端点（自建 vLLM、llama-server、代理网关），
 地址须以 `/v1` 结尾。
+
+> **DeepSeek 默认模型为 `deepseek-flash`**（V4.1 Flash）。旧名 `deepseek-chat`
+> 已于 2026-07-24 停用，`deepseek-v4-flash` 自 2026-09-10 起也成了兼容别名。
+> 新模型默认开启思考模式且会忽略 `temperature`；程序会显式传
+> `extra_body={"thinking": {"type": "disabled"}}` 关掉它，保持与旧版一致的非思考行为。
 
 > **换模型时注意输出长度上限**：生成和修复 Manim 脚本要一次吐回整份代码。
 > DeepSeek 上限是 8192 token，智谱是 4096，本地小模型通常更小。上限不够时

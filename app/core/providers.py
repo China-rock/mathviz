@@ -57,7 +57,9 @@ PROVIDERS: dict[str, Provider] = {
             id="deepseek",
             label="DeepSeek",
             base_url="https://api.deepseek.com",
-            model="deepseek-chat",
+            # 2026-07-24 起 deepseek-chat 已停用；2026-09-10 起 deepseek-v4-flash
+            # 也降级为兼容别名。当前官方模型名是 deepseek-flash（V4.1 Flash）。
+            model="deepseek-flash",
             key_env_names=("DEEPSEEK_API_KEY", "DEEPSEEK_APIKEY", "DEEPSEEK_KEY"),
             code_max_tokens=8192,
             key_url="https://platform.deepseek.com/api_keys",
@@ -121,7 +123,7 @@ PROVIDERS: dict[str, Provider] = {
             code_max_tokens=8192,
             key_url="https://openrouter.ai/keys",
             key_hint="sk-or- 开头",
-            note="中转多家的统一入口；模型名带厂商前缀，如 deepseek/deepseek-chat。",
+            note="中转多家的统一入口；模型名带厂商前缀，如 openai/gpt-4o。",
         ),
         Provider(
             id="ollama",

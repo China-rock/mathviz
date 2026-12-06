@@ -69,7 +69,7 @@ ok.append(f"{len(LEAKS)} 种 Key 形态都被抹掉")
 # 不能把日志里该留的东西抹掉
 keep = [
     "manim version 0.22.0",
-    "deepseek-chat / moonshot-v1-32k",
+    "deepseek-flash / moonshot-v1-32k",
     "MiKTeX dvisvgm exit 87",
 ]
 for s in keep:
@@ -83,7 +83,7 @@ check(d.combo_provider.count() == len(providers.PROVIDERS),
       f"下拉项数不对：{d.combo_provider.count()}")
 check(d.combo_provider.currentData() == "deepseek", d.combo_provider.currentData())
 check(d.ed_base.text() == "https://api.deepseek.com", d.ed_base.text())
-check(d.ed_model.text() == "deepseek-chat", d.ed_model.text())
+check(d.ed_model.text() == "deepseek-flash", d.ed_model.text())
 
 i = d.combo_provider.findData("zhipu")
 d.combo_provider.setCurrentIndex(i)
@@ -161,7 +161,7 @@ reset()
 sd = SettingsDialog(None)
 sd.load()
 check("DeepSeek" in sd.lbl_provider.text(), sd.lbl_provider.text())
-check("deepseek-chat" in sd.lbl_provider.text(), sd.lbl_provider.text())
+check("deepseek-flash" in sd.lbl_provider.text(), sd.lbl_provider.text())
 config.save_provider("moonshot")
 sd.load()
 check("Kimi" in sd.lbl_provider.text(), sd.lbl_provider.text())

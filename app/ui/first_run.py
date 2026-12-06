@@ -79,7 +79,7 @@ class ApiKeyDialog(QDialog):
         row_m = QHBoxLayout()
         row_m.addWidget(QLabel("模型："))
         self.ed_model = QLineEdit()
-        self.ed_model.setPlaceholderText("deepseek-chat")
+        self.ed_model.setPlaceholderText("deepseek-flash")
         self.ed_model.setClearButtonEnabled(True)
         row_m.addWidget(self.ed_model, 1)
         v.addLayout(row_m)

@@ -65,7 +65,7 @@ ok.append(f"预置 {len(providers.PROVIDERS)} 个供应商档案，字段齐全"
 reset_env()
 check(config.current_provider().id == "deepseek", config.current_provider().id)
 check(config.base_url() == "https://api.deepseek.com", config.base_url())
-check(config.model() == "deepseek-chat", config.model())
+check(config.model() == "deepseek-flash", config.model())
 check(config.requires_api_key(), "DeepSeek 应该要 Key")
 check(config.code_max_tokens() >= 8192,
       f"默认 token 上限低于 8192，会重新踩截断坑：{config.code_max_tokens()}")
@@ -76,7 +76,7 @@ ok.append("默认供应商仍是 DeepSeek，端点/模型/token 上限与升级�
 config.save_provider("moonshot")
 check(config.current_provider().id == "moonshot", config.current_provider().id)
 check("moonshot" in config.base_url(), config.base_url())
-check(config.model() != "deepseek-chat", config.model())
+check(config.model() != "deepseek-flash", config.model())
 check("MOONSHOT_API_KEY" in config.api_key_var_names(), config.api_key_var_names())
 check(config.provider_label() != "DeepSeek", config.provider_label())
 ok.append(f"切到 {config.provider_label()}：{config.base_url()} / {config.model()}")
@@ -173,7 +173,7 @@ check(config.base_url() == "https://proxy.example/v1",
       f"切回来覆盖丢了：{config.base_url()}")
 config.save_provider("deepseek", base_url="", model="")
 check(config.base_url() == "https://api.deepseek.com", config.base_url())
-check(config.model() == "deepseek-chat", config.model())
+check(config.model() == "deepseek-flash", config.model())
 ok.append("覆盖按家分键：存得下、切得走、切得回、显式清空可恢复默认")
 
 # ---------- 11) CODE_MAX_TOKENS 是活值，不是 import 时快照 ----------
@@ -218,6 +218,51 @@ try:
     ok.append("chat_messages 遇到 length 截断会明确报错")
 finally:
     llm._completion = _orig_completion
+
+# ---------- 14) DeepSeek 默认模型：显式关闭思考，别家不插 extra_body ----------
+reset_env()
+config.save_provider("deepseek")   # 上一节切到了智谱，reset_env 不清供应商
+_captured = []
+
+
+class _OkMsg:
+    content = "ok"
+
+
+class _OkChoice:
+    message = _OkMsg()
+    finish_reason = None
+
+
+class _OkResp:
+    choices = [_OkChoice()]
+
+
+class _FakeCompletions:
+    def create(self, **kwargs):
+        _captured.append(kwargs)
+        return _OkResp()
+
+
+class _FakeClient:
+    chat = type("_Chat", (), {"completions": _FakeCompletions()})()
+
+
+_orig_client = llm._client
+llm._client = lambda: _FakeClient()
+try:
+    check(config.model() == "deepseek-flash", config.model())
+    llm.chat("system", "user")
+    check(_captured[-1]["extra_body"] == {"thinking": {"type": "disabled"}},
+          f"DeepSeek 没关思考：{_captured[-1]}")
+    check("temperature" in _captured[-1], "关思考后 temperature 应保留")
+    config.save_provider("moonshot")
+    llm.chat("system", "user")
+    check("extra_body" not in _captured[-1],
+          f"别家被塞了 DeepSeek 的思考参数：{_captured[-1]}")
+finally:
+    llm._client = _orig_client
+ok.append("DeepSeek 显式关思考且保留 temperature；别家不插 extra_body")
 
 print("\n断言 %d 项全过：" % _n[0])
 for m in ok:

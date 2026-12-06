@@ -41,6 +41,20 @@ def _temperature_unsupported(exc: Exception) -> bool:
     return "temperature" in msg and any(h in msg for h in _TEMP_UNSUPPORTED_HINTS)
 
 
+def _thinking_extra_body(provider, model: str) -> dict:
+    """DeepSeek 新模型默认开思考；显式关掉，延续旧 deepseek-chat 的行为。
+
+    官方说明：思考模式默认打开且 effort 默认为 high，此时 temperature 不生效。
+    MathViz 的生成提示词依赖 temperature 控节奏，而且不需要思维链——所以只要
+    还在用 DeepSeek 自家模型，就明确传 `thinking.type=disabled`。
+    用户若把 provider 换成 custom/openrouter，不再插这个参数。
+    """
+    if provider.id != "deepseek":
+        return {}
+    return ({"thinking": {"type": "disabled"}}
+            if (model or "").strip().lower().startswith("deepseek-") else {})
+
+
 class LLMError(Exception):
     pass
 
@@ -72,8 +86,12 @@ def _completion(messages: list[dict], temperature: float, max_tokens: int):
     """统一的请求出口：处理 temperature 不被支持时的降级重试。"""
     client = _client()
     p = config.current_provider()
-    kwargs = {"model": config.model(), "messages": messages,
+    model = config.model()
+    kwargs = {"model": model, "messages": messages,
               "max_tokens": max_tokens}
+    extra = _thinking_extra_body(p, model)
+    if extra:
+        kwargs["extra_body"] = extra
     if p.supports_temperature:
         kwargs["temperature"] = temperature
     try:
