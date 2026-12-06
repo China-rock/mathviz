@@ -32,6 +32,7 @@ from app.ui.code_editor import CodeEditor, FindBar
 from app.ui.first_run import ApiKeyDialog, maybe_notify_tex, tex_ready
 from app.ui.feedback_dialog import FeedbackDialog
 from app.ui.formula_dialog import FormulaDialog
+from app.ui.guide import Guide
 from app.ui.settings_dialog import SettingsDialog
 from app.ui.update_dialog import CheckWorker, UpdateDialog
 from app.ui.video_canvas import VideoCanvas
@@ -395,19 +396,23 @@ class BatchWorker(QThread):
             title = (kp.get("title") or f"知识点{i + 1}").strip()
             desc = kp.get("description", "")
             level = kp.get("level", "")
+            # 全能档：每条按自己检测出的学科分流；普通档维持原来的统一学科
+            kd = (kp.get("domain") or self.domain
+                  if self.domain == domains.AUTO_DOMAIN else self.domain)
             self.progress.emit(i, total, title)
-            self.log.emit(f"===== [批量 {i + 1}/{total}] {title} =====")
+            tag = f"（{domains.label_for(kd)}）" if self.domain == domains.AUTO_DOMAIN else ""
+            self.log.emit(f"===== [批量 {i + 1}/{total}] {title}{tag} =====")
             scene_name = f"BATCH{stamp}_{i + 1}"
             try:
                 self.log.emit("正在生成脚本……")
                 code = llm.force_scene_name(
                     llm.generate_script(title, desc, level, self.context,
-                                        scene_name, self.domain), scene_name)
+                                        scene_name, kd), scene_name)
                 ok, msg = validator.check(code, scene_name)
                 if not ok:
                     self.log.emit(f"静态检查未过（{msg}），请求 {config.provider_label()} 自修复……")
                     code = llm.force_scene_name(
-                        llm.fix_script(code, msg, scene_name, self.domain), scene_name)
+                        llm.fix_script(code, msg, scene_name, kd), scene_name)
                     ok, msg = validator.check(code, scene_name)
                 if not ok:
                     self.log.emit(f"[批量] ✗ {title}：静态检查未通过（{msg}）")
@@ -590,6 +595,9 @@ class MainWindow(QMainWindow):
         self.chat_bubbles: list[tuple] = []  # 当前对话已渲染的气泡（切会话时重放用）
         self.chat_sessions: list[dict] = []  # 归档的上一场/上几场对话（切换知识点时自动收起）
         self.chat_topic = ""                 # 当前对话属于哪个知识点（空 = 自由对话）
+        # 「全能」档下 AI 会给每条知识点标学科；双击/整合时把那条标出来的学科
+        # 记在这里，后续生成/缓存/渲染按它走，而不是又用回通用提示词。
+        self._auto_domain = domains.DEFAULT_DOMAIN
 
         # 检查更新：_update_checker 是正在跑的线程，_update_available 记住
         # "已知有新版"（菜单文案要用），_update_dlg 是"正在检查"的小窗
@@ -599,6 +607,7 @@ class MainWindow(QMainWindow):
         self._update_checking = False
 
         self._build_ui()
+        self._guide = Guide(self)   # 新手引导：聚光灯 + 分步气泡，首次自动走一遍
         # 批量队列的进度与"停止"放状态栏：跑起来才出现、结束即隐藏，
         # 不占工作区的常驻位置（那排按钮已经够挤了）。
         self.batch_bar = QProgressBar()
@@ -735,6 +744,55 @@ class MainWindow(QMainWindow):
             dlg.exec()          # 首次不能跳过：没有 Key 后面每一步都会失败
             self._refresh_provider_ui()
         maybe_notify_tex(self)
+        # 上面两个模态框关掉之后再打光，免得引导被压在对话框底下
+        self._maybe_show_onboarding()
+
+    # ---------- 新手引导：把三栏是一条流水线这件事，第一次就讲清楚
+
+    def _onboarding_steps(self) -> list[tuple]:
+        """五步走完一个完整动画；每步都讲"为什么"，不只是"点这里"。"""
+        return [
+            (lambda: self.drop_zone, "第 1 步 · 先把课件放进来",
+             "把 PDF / PPT / Word 拖进虚线框，或点一下选文件。\n"
+             "没有课件也可以直接在中间对话输入框描述想学的知识点。", "下一步 ›"),
+            (lambda: self.btn_extract, "第 2 步 · 提取知识点",
+             "AI 通读课件，列出适合做动画的知识点。\n"
+             "这一步只要几秒；后面所有脚本都从这份清单长出来。", "下一步 ›"),
+            (lambda: self.point_list, "第 3 步 · 双击知识点送入对话",
+             "双击列表里的条目，AI 会给出一份「呈现清单」。\n"
+             "在中间输入框继续聊就能调整，满意了再往下走。", "下一步 ›"),
+            (lambda: self.btn_generate, "第 4 步 · 确认，生成脚本",
+             "清单定稿后点这里，AI 按它写出 Manim 脚本，\n"
+             "自动放进右上角编辑器。还没确认清单时它是灰的。", "下一步 ›"),
+            (lambda: self.btn_render, "第 5 步 · 渲染成片",
+             "脚本就位后点这里；画质下拉决定 480p 审片还是 1080p 出片。\n"
+             "成片会自动存进 media/ 并放大屏播放。", "完成 ✓"),
+        ]
+
+    def _maybe_show_onboarding(self):
+        """第一次打开自动走一遍；完成过就安静。"""
+        return self._guide.start(self._onboarding_steps())
+
+    def _replay_onboarding(self):
+        """帮助菜单：随时重看，忽略"已完成"标记。"""
+        self.tabs.setCurrentIndex(0)
+        return self._guide.start(self._onboarding_steps(), force=True)
+
+    def _hint_after_extract(self):
+        """提取完成 → 告诉用户下一步双击知识点（只提示一次）。"""
+        return self._guide.hint(
+            lambda: self.point_list, "知识点出来了",
+            "双击任意条目送进中间对话，AI 会给出呈现清单。\n"
+            "想合并多个知识点，Ctrl 多选后点「🧩 整合」。",
+            "guide.hint.extract.done")
+
+    def _hint_after_generate(self):
+        """脚本就位 → 把光打到容易被忽略的右上角渲染按钮（只提示一次）。"""
+        return self._guide.hint(
+            lambda: self.btn_render, "脚本已就位",
+            "点右上角这个「🎬 渲染」按钮就能出片。\n"
+            "拿不准画面好不好，可先点「🔎 版式快检」，几秒看定格图。",
+            "guide.hint.render.done")
 
     # ---------- 当前标题（脚本与成片都用它命名）
 
@@ -778,10 +836,19 @@ class MainWindow(QMainWindow):
         for pack in domains.list_packs():
             self.combo_domain.addItem(pack.label, pack.key)
         self.combo_domain.setToolTip(
-            "内置 5 个学科：数学 / 物理 / 线性代数 / 概率统计 / 数据结构。\n"
-            "切换学科会改变「提取知识点」与「生成脚本」用的提示词（按学科给不同的\n"
-            "可视化技法和示例），缓存与历史成果也按学科分开存放。\n"
-            "新增学科：在 app/core/domains.py 注册一个领域包即可自动出现在这里。")
+            "默认「全能（自动检测）」：适合知识点界定模糊、一份课件混了多个学科的情况；\n"
+            "AI 提取时会逐条标注学科（数学/物理/线代/概率/数据结构/其他），\n"
+            "双击或整合知识点后，脚本按检测到的学科用对应技法生成，缓存也按该学科归档。\n"
+            "另可手动固定为 数学 / 物理 / 线性代数 / 概率统计 / 数据结构 之一，\n"
+            "只按该学科提取和生成；新增学科只需在 app/core/domains.py 注册。")
+        # 默认全能：跨学科课件开箱即用；确定只做数学时可以手动切回数学档
+        _default_domain = self.combo_domain.findData(domains.UI_DEFAULT_DOMAIN)
+        if _default_domain >= 0:
+            self.combo_domain.blockSignals(True)
+            self.combo_domain.setCurrentIndex(_default_domain)
+            self.combo_domain.blockSignals(False)
+        # 切档时左栏的学科标签与缓存标记要立刻跟着换（全能档 ↔ 普通档）
+        self.combo_domain.currentIndexChanged.connect(self._on_domain_changed)
         domain_row.addWidget(self.combo_domain, 1)
         lv.addLayout(domain_row)
 
@@ -891,6 +958,10 @@ class MainWindow(QMainWindow):
         # 渲染只有一个入口：按钮文字跟着画质下拉走，选 480p 就是预览、
         # 选 1080p 就是高清 —— 不再摆两个按钮让人纠结点哪个。
         self.btn_render = QPushButton("🎬 渲染（480p）")
+        # 全流程的两个主按钮要比旁边的开关更显眼：抬高 + 加粗，
+        # 不碰布局比例，只解决"按钮小得找不到"的抱怨
+        self.btn_render.setMinimumHeight(34)
+        self.btn_render.setStyleSheet("font-weight:bold;")
         self.btn_render.setEnabled(False)
         self.btn_render.clicked.connect(lambda: self.on_render(self._current_quality()))
         top_bar.addWidget(self.btn_render)
@@ -1211,6 +1282,12 @@ class MainWindow(QMainWindow):
 
         # ---- 帮助
         m_help = bar.addMenu("帮助(&H)")
+        self.act_guide = QAction("🎓 新手引导（重看一遍）", self)
+        self.act_guide.setToolTip(
+            "用聚光灯把五步流程再走一遍：课件 → 知识点 → 对话 → 生成脚本 → 渲染")
+        self.act_guide.triggered.connect(self._replay_onboarding)
+        m_help.addAction(self.act_guide)
+        m_help.addSeparator()
         self.act_update = QAction("🔄 检查更新…", self)
         self.act_update.setToolTip(
             "读 GitHub 上的最新版本；有新版本可以直接在程序里下载并安装，不用开浏览器")
@@ -1695,6 +1772,8 @@ class MainWindow(QMainWindow):
             "课件、知识点、对话、脚本、成片全部清空。\n"
             "已渲染并归档到 media/ 的文件不会被删除。")
         self.btn_generate = QPushButton("✅ 确认，生成脚本")
+        self.btn_generate.setMinimumHeight(34)
+        self.btn_generate.setStyleSheet("font-weight:bold;")
         self.btn_generate.setEnabled(False)
         self.btn_generate.clicked.connect(self.on_generate)
         self.btn_generate.setToolTip(
@@ -2618,7 +2697,7 @@ class MainWindow(QMainWindow):
         真正用到的是 theme.resolve() 按当前系统配色解析出来的那套。
         """
         st = QSettings("MathViz", "MathViz")
-        mode = name or st.value("ui_theme", "light", type=str)
+        mode = name or st.value("ui_theme", "system", type=str)
         size = size or st.value("ui_font", "normal", type=str)
         p = theme.resolve(mode)
         self._theme_mode = mode
@@ -2662,7 +2741,7 @@ class MainWindow(QMainWindow):
             pass
 
     def _on_system_theme_changed(self, *_):
-        if getattr(self, "_theme_mode", "light") != theme.SYSTEM:
+        if getattr(self, "_theme_mode", theme.SYSTEM) != theme.SYSTEM:
             return                      # 用户明确选了某一套，系统变了我也不动
         want = "dark" if theme.system_prefers_dark() else "light"
         cur = getattr(self, "_palette", {}) or {}
@@ -2865,9 +2944,37 @@ class MainWindow(QMainWindow):
             self._log(f"[课件] ⚠ 文本超出 AI 上下文预算，调用时将截断至 "
                       f"{config.MAX_COURSETEXT_CHARS} 字符（建议拆分课件）")
 
-    def _current_domain(self) -> str:
-        """当前选中的学科 key（未来新增学科时无需改动本方法）。"""
+    def _selected_domain(self) -> str:
+        """下拉框里选中的原始 key —— 全能档下就是 'auto'。"""
         return self.combo_domain.currentData() or domains.DEFAULT_DOMAIN
+
+    def _current_domain(self) -> str:
+        """实际生效的学科 key。
+
+        普通档：就是下拉框选中的那门。
+        全能档：返回最近一次双击/整合的知识点所标注的学科，让生成、缓存、
+        渲染都走对应包的技法；还没双击过就暂用默认数学（此时也没有知识点在跑）。
+        """
+        selected = self._selected_domain()
+        if selected == domains.AUTO_DOMAIN:
+            return self._auto_domain
+        return selected
+
+    def _kp_label(self, kp: dict) -> str:
+        """知识点在左栏的显示文字；全能档下额外挂一个学科标签。"""
+        base = (kp.get("title") or "").strip()
+        bits = []
+        if kp.get("level"):
+            bits.append(kp["level"])
+        if self._selected_domain() == domains.AUTO_DOMAIN:
+            bits.append(domains.label_for(kp.get("domain")))
+        return base + ("｜" + "·".join(bits) if bits else "")
+
+    def _kp_domain(self, kp: dict) -> str:
+        """某条知识点真正该用的学科 key（兼容非全能档里残留的 domain 字段）。"""
+        if self._selected_domain() == domains.AUTO_DOMAIN:
+            return kp.get("domain") or domains.DEFAULT_DOMAIN
+        return self._current_domain()
 
     # ---------- 缓存：同一知识点不再重复烧 token
 
@@ -2893,9 +3000,12 @@ class MainWindow(QMainWindow):
         self._refresh_point_marks()   # 列表上的 💾 标记要跟着出现/消失
         self._refresh_history()       # 历史成果列表同样跟着开关走
 
+    def _on_domain_changed(self, *_):
+        """切换学科/全能档：左栏标签与缓存标记跟着换。"""
+        self._refresh_point_marks()
+
     def _refresh_point_marks(self):
         """刷新知识点列表里的缓存标记，并显示命中数量。"""
-        domain = self._current_domain()
         hits = 0
         for i, kp in enumerate(self.knowledge_points):
             item = self.point_list.item(i)
@@ -2903,17 +3013,17 @@ class MainWindow(QMainWindow):
                 continue
             entry = None
             if cache.is_enabled():
+                # 全能档下每条各查各的学科缓存，不能统一用活动学科
                 # touch=False：刷新界面不该把命中计数刷上去
-                entry = cache.get(domain, kp.get("title", ""),
+                entry = cache.get(self._kp_domain(kp), kp.get("title", ""),
                                   kp.get("description", ""), touch=False)
-            base = kp.get("title", "")
-            level = f"｜{kp['level']}" if kp.get("level") else ""
+            label = self._kp_label(kp)
             if entry:
                 hits += 1
-                item.setText(f"💾 {base}{level}")
+                item.setText(f"💾 {label}")
                 item.setToolTip(f"已缓存（{entry.summary()}）\n双击直接复用，不调用 AI")
             else:
-                item.setText(f"{base}{level}")
+                item.setText(label)
                 item.setToolTip("双击或点击右侧 ➜ 送入对话确认")
         if self.knowledge_points:
             self._log(f"[缓存] 本课件 {len(self.knowledge_points)} 个知识点，"
@@ -3419,12 +3529,22 @@ class MainWindow(QMainWindow):
             self._kp_send_btn.hide()
             self.point_list.clear()
             for p in points:
-                level = f"｜{p['level']}" if p.get("level") else ""
-                QListWidgetItem(f"{p['title']}{level}", self.point_list)
+                QListWidgetItem(self._kp_label(p), self.point_list)
             self.tabs.setCurrentIndex(0)
+            if self._selected_domain() == domains.AUTO_DOMAIN:
+                # AI 偶尔会漏标 domain，兜成 other 免得后面按空串查缓存
+                for p in self.knowledge_points:
+                    p["domain"] = p.get("domain") or domains.OTHER_DOMAIN
+                seen = {}
+                for p in self.knowledge_points:
+                    seen[p["domain"]] = seen.get(p["domain"], 0) + 1
+                parts = ", ".join(f"{domains.label_for(k)}×{n}"
+                                  for k, n in sorted(seen.items()))
+                self._log(f"[全能] 自动检测到 {len(seen)} 类学科：{parts}")
             self._refresh_point_marks()   # 标出哪些知识点已有旧稿可复用
             self._update_merge_btn()      # 列表换了一批，整合按钮重新计数
             self._log("[知识点] 提取完成，双击条目送入对话，确认后生成脚本")
+            self._hint_after_extract()
 
         def fail(err):
             # 提取不到数学内容不是"出错"，是这份文档不合适 —— 用普通提示而非警告，并清空列表
@@ -3436,7 +3556,9 @@ class MainWindow(QMainWindow):
             else:
                 QMessageBox.warning(self, "提取失败", str(err))
 
-        self._run_worker(ExtractWorker(self.course_text, self._current_domain()),
+        # 提取必须传"下拉里选的原始档"：全能档要用它自己的跨学科提取提示词，
+        # 若传 _current_domain() 会被换成活动学科，又变回单学科提取了。
+        self._run_worker(ExtractWorker(self.course_text, self._selected_domain()),
                          done, fail)
 
     # ---------- 槽：对话式内容确认
@@ -3506,6 +3628,8 @@ class MainWindow(QMainWindow):
             "bubbles": list(self.chat_bubbles),
             "history": list(self.chat_history),
             "plan": self.chat_plan,
+            # 全能档要把当时用的学科一起存档，切回来才不会用错技法
+            "domain": self._current_domain(),
         })
         return True
 
@@ -3531,6 +3655,8 @@ class MainWindow(QMainWindow):
         self.chat_topic = s.get("title", "")
         self.chat_history = list(s.get("history", []))
         self.chat_plan = s.get("plan", "")
+        if self._selected_domain() == domains.AUTO_DOMAIN:
+            self._auto_domain = s.get("domain") or domains.DEFAULT_DOMAIN
         self.chat_view.clear()
         self.chat_bubbles = []
         self._append_chat("system", f"切回「{self.chat_topic}」的对话")
@@ -3545,6 +3671,9 @@ class MainWindow(QMainWindow):
         """手动开一场新对话：当前的收进下拉框，对话区清空。"""
         archived = self._archive_current_chat()
         self.chat_topic = ""
+        # 全能档的活动学科也一并放下：新话题还没双击任何知识点，
+        # 留着上一条的学科会让生成悄悄用错技法
+        self._auto_domain = domains.DEFAULT_DOMAIN
         # 连「当前在做哪支脚本」也一并放下：否则新话题会被上一个知识点接走
         # （_generate_subject 的兜底项就是它）
         self.current_point_title = ""
@@ -3673,8 +3802,14 @@ class MainWindow(QMainWindow):
         kp = self._selected_point()
         if not kp:
             return
+        if self._selected_domain() == domains.AUTO_DOMAIN:
+            # 把这条检测出的学科定为"活动学科"——后面策划、生成、缓存、渲染
+            # 全都按它走，不然跨学科课件会把物理题画成数学题
+            self._auto_domain = self._kp_domain(kp)
+            self._log(f"[全能] 《{kp.get('title', '')}》判定为"
+                      f"{domains.label_for(self._auto_domain)}，按该学科技法生成")
         self._ensure_chat_topic(kp.get("title", "知识点"))   # 换知识点 = 换一场对话
-        entry = cache.get(self._current_domain(),
+        entry = cache.get(self._kp_domain(kp),
                           kp.get("title", ""), kp.get("description", ""))
         if entry and self._apply_cached_entry(entry, kp):
             return    # 命中：一次 API 都没调用
@@ -3726,6 +3861,14 @@ class MainWindow(QMainWindow):
             return
 
         topic = self._merged_topic(kps)
+        if self._selected_domain() == domains.AUTO_DOMAIN:
+            detected = [k.get("domain") for k in kps if k.get("domain")]
+            # 跨学科整合取"占多数"的那门定技法；平票时取列表里先出现的那条
+            main_domain = (max(detected, key=detected.count)
+                           if detected else domains.DEFAULT_DOMAIN)
+            self._auto_domain = main_domain
+            self._log(f"[全能] 整合的 {len(kps)} 条知识点跨 "
+                      f"{len(set(detected))} 类学科，主导学科：{domains.label_for(main_domain)}")
         self._ensure_chat_topic(topic, label="整合知识点")
         lines = []
         for i, k in enumerate(kps, 1):
@@ -3734,6 +3877,8 @@ class MainWindow(QMainWindow):
                 line += f"：{k['description']}"
             if k.get("level"):
                 line += f"（{k['level']}）"
+            if self._selected_domain() == domains.AUTO_DOMAIN:
+                line += f"【学科：{domains.label_for(k.get('domain'))}】"
             lines.append(line)
         msg = (f"我想把这 {len(kps)} 个知识点整合成一支动画。请先判断它们的逻辑关系"
                "（递进 / 并列 / 因果），据此排出一条讲得通的顺序，"
@@ -3764,6 +3909,8 @@ class MainWindow(QMainWindow):
         for i, kp in enumerate(self.knowledge_points):
             if kp.get("title", "") == topic:
                 self.point_list.setCurrentRow(i)
+                if self._selected_domain() == domains.AUTO_DOMAIN and kp.get("domain"):
+                    self._auto_domain = kp["domain"]
                 return
         self.point_list.clearSelection()
         self.point_list.setCurrentRow(-1)
@@ -3859,6 +4006,7 @@ class MainWindow(QMainWindow):
                        plan=plan_now, level=level)
             self._refresh_history()   # 刚生成的这条立刻出现在历史列表里
             self._refresh_buttons()
+            self._hint_after_generate()
 
         def fail(err):
             QMessageBox.warning(self, "生成失败", err)
@@ -3967,7 +4115,8 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(1)      # 切到日志页看过程
         self._log(f"[批量] 排队 {len(items)} 个知识点，画质 {quality}，串行执行")
 
-        worker = BatchWorker(items, quality, self._current_domain(),
+        # 传"选中的原始档"：全能档传 auto，worker 才能按条目自带的 domain 分流
+        worker = BatchWorker(items, quality, self._selected_domain(),
                              self.course_text, layout=self._current_layout())
         # log / done / fail 由 _run_worker 统一接（这里再接一次日志会打两遍）
         worker.progress.connect(self._on_batch_progress)
@@ -3990,9 +4139,10 @@ class MainWindow(QMainWindow):
         """每个知识点跑完立刻落盘：成了存脚本+成片路径，败了只记日志不中断队列。"""
         if err:
             return    # 失败原因 worker 已经在日志里写过了，这里不重复刷一遍
-        domain = self._current_domain()
         kp = next((k for k in self.knowledge_points
                    if (k.get("title") or "").strip() == title), {})
+        # 全能档下按这条自己的学科归档，别让跨学科成果全堆到活动学科名下
+        domain = self._kp_domain(kp)
         desc = kp.get("description", "")
         scene = ""
         if code:

@@ -79,7 +79,8 @@ def diagnose(error_text: str, code: str = "") -> list[Diagnosis]:
             out.append(Diagnosis(
                 "找不到 LaTeX",
                 "系统里没有可用的 latex 命令，公式渲染必然失败。",
-                "安装 MiKTeX（勾选『自动安装缺失宏包』）后重启 MathViz；"
+                "安装 MiKTeX，并在「Install missing packages on-the-fly」选 Yes"
+                "（漏勾会让渲染卡在看不见的弹窗上直到超时），装完重启 MathViz；"
                 "或手动把 MiKTeX 的 bin\\x64 目录加进 PATH。",
                 ev))
 
@@ -89,8 +90,9 @@ def diagnose(error_text: str, code: str = "") -> list[Diagnosis]:
         out.append(Diagnosis(
             "缺少 LaTeX 宏包",
             "脚本用到的宏包在本机 LaTeX 发行版里没有安装。",
-            "打开 MiKTeX Console 勾选『自动安装缺失宏包』再重试；"
-            "离线安装则需要手动安装对应 package。",
+            "打开 MiKTeX Console → Settings → General，"
+            "把「Install missing packages on-the-fly」设为 Yes 再重试；"
+            "离线安装则需手动安装对应 package。",
             ev or ""))
 
     # 3) LaTeX 编译失败（最常见的一坨）

@@ -161,7 +161,7 @@ def main():
     if "--feedback-inbox" in sys.argv:
         from PySide6.QtCore import QSettings
         from app.ui import theme
-        mode = QSettings("MathViz", "MathViz").value("ui_theme", "light", type=str)
+        mode = QSettings("MathViz", "MathViz").value("ui_theme", "system", type=str)
         app.setStyleSheet(theme.app_qss(theme.resolve(mode)))
         from app.ui.feedback_inbox import FeedbackInbox
         inbox = FeedbackInbox()

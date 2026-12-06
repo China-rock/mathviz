@@ -61,8 +61,11 @@ PROVIDERS: dict[str, Provider] = {
             key_env_names=("DEEPSEEK_API_KEY", "DEEPSEEK_APIKEY", "DEEPSEEK_KEY"),
             code_max_tokens=8192,
             key_url="https://platform.deepseek.com/api_keys",
-            key_hint="sk- 开头",
-            key_typical_len=51,
+            key_hint="sk- 开头，后接 32 位十六进制（共 35 位）",
+            # DeepSeek 官方格式是 sk- + 32 位小写十六进制 = 35 位。
+            # 早期写成 51（那是 OpenAI sk- + 48 字符的尺度），
+            # 结果把用户申请到的正常 35 位 Key 误报成"没复制全"。
+            key_typical_len=35,
             note="默认供应商；中文理解与 Manim 脚本生成质量稳定，价格低。",
         ),
         Provider(

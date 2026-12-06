@@ -292,7 +292,10 @@ def show_tex_guide(parent=None, title: str = "需要先安装 LaTeX") -> bool:
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Warning)
     box.setWindowTitle(title)
-    box.setText("没检测到 LaTeX，公式渲染无法进行。")
+    box.setText(
+        "没检测到 LaTeX，公式渲染无法进行。\n"
+        "⚠️ 安装 MiKTeX 时务必勾选「自动安装缺失宏包」——漏了这项，"
+        "渲染会卡在看不见的弹窗上直到超时（详见下方步骤 2）。")
     box.setInformativeText(detail)
     btn_go = box.addButton("去下载 MiKTeX", QMessageBox.ButtonRole.AcceptRole)
     box.addButton("以后再说", QMessageBox.ButtonRole.RejectRole)

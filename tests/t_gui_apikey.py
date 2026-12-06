@@ -85,16 +85,23 @@ check(not os.path.exists(config.ENV_FILE) or "sk-123" not in open(
     config.ENV_FILE, encoding="utf-8").read(), "点了否却还是保存了")
 ok.append("只有 6 位时会提示「Key 看起来不完整」，点否不写入")
 
-# ---------- 6) 正常长度且以 sk- 开头：直接落盘 ----------
+# ---------- 6) DeepSeek 官方 35 位（sk- + 32 位十六进制）：直接落盘 ----------
 asked.clear()
-d.ed_key.setText("sk-" + "a" * 48)
+d.ed_key.setText("sk-" + "a" * 32)
 d._on_ok()
 env_path = str(config.ENV_FILE)
 body = open(env_path, encoding="utf-8").read() if os.path.exists(env_path) else ""
-check("DEEPSEEK_API_KEY=sk-" + "a" * 48 in body, f"正常 Key 没写进文件：{body[:80]}")
-check(not asked, "正常 Key 不该弹确认框")
+check("DEEPSEEK_API_KEY=sk-" + "a" * 32 in body, f"35 位正常 Key 没写进文件：{body[:80]}")
+check(not asked, "35 位是 DeepSeek 的正常长度，不该弹「不完整」确认框")
 check(env_path.startswith(TMP), f"保存位置不在隔离目录：{env_path}")
-ok.append(f"正常 Key 直接保存到 {os.path.basename(env_path)}")
+ok.append(f"35 位 DeepSeek Key 直接保存到 {os.path.basename(env_path)}")
+
+# ---------- 6b) 更长的 Key 也别拦死（各家格式会变） ----------
+asked.clear()
+d.ed_key.setText("sk-" + "b" * 48)
+d._on_ok()
+check(not asked, "51 位也不该弹确认框：形态提示只做提醒，不能拦死")
+ok.append("长度校验宽松：更长的 Key 同样直接保存")
 
 # ---------- 7) 提示文案不泄露整串 Key ----------
 asked.clear()

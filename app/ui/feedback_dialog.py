@@ -26,7 +26,7 @@ class FeedbackDialog(QDialog):
         self._context = context
         self._last_code: str | None = None
         self._p = theme.resolve(
-            QSettings("MathViz", "MathViz").value("ui_theme", "light", type=str))
+            QSettings("MathViz", "MathViz").value("ui_theme", "system", type=str))
 
         v = QVBoxLayout(self)
         v.setSpacing(10)

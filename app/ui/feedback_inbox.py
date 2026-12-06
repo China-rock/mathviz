@@ -35,7 +35,7 @@ class FeedbackInbox(QDialog):
         self.setWindowTitle("反馈台 — MathViz")
         self.resize(980, 640)
         self._p = theme.resolve(
-            QSettings("MathViz", "MathViz").value("ui_theme", "light", type=str))
+            QSettings("MathViz", "MathViz").value("ui_theme", "system", type=str))
         self._items: list[dict] = []
 
         v = QVBoxLayout(self)

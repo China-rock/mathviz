@@ -9,7 +9,8 @@ import re
 from openai import OpenAI
 
 from . import config, prompt
-from .domains import DEFAULT_DOMAIN, get_pack
+from .domains import (AUTO_DOMAIN, DEFAULT_DOMAIN, OTHER_DOMAIN, get_pack,
+                      normalize_key)
 
 # 脚本类输出（生成 / 修复 / 改写）的长度上限。
 # 取值统一走 config.code_max_tokens()：DeepSeek 8192，智谱 4096，本地模型更小。
@@ -162,7 +163,13 @@ def force_scene_name(code: str, scene_name: str) -> str:
     return code[:m.start(1)] + scene_name + code[m.end(1):]
 
 
-def _parse_json_array(text: str, subject: str = "数学") -> list:
+def _parse_json_array(text: str, subject: str = "数学",
+                      with_domain: bool = False) -> list:
+    """解析 AI 给出的知识点数组。
+
+    with_domain=True（全能检测）时额外保留 domain 字段，供后续按学科分流；
+    识别不了的标注归到 other —— 宁可走通用技法，也别把跨学科内容塞进数学包。
+    """
     text = text.strip()
     m = re.search(r"```(?:json)?\s*\n(.*?)```", text, re.DOTALL)
     if m:
@@ -184,26 +191,35 @@ def _parse_json_array(text: str, subject: str = "数学") -> list:
     points = []
     for item in data:
         if isinstance(item, dict) and item.get("title"):
-            points.append({
+            point = {
                 "title": str(item["title"]),
                 "description": str(item.get("description", "")),
                 "level": str(item.get("level", "")),
-            })
+            }
+            if with_domain:
+                point["domain"] = (
+                    normalize_key(str(item.get("domain", ""))) or OTHER_DOMAIN)
+            points.append(point)
     if not points:
         raise NoMathContentError(
-            f"没有从中提取到{subject}知识点。可能这份文档不属于「{subject}」范畴，"
-            f"或缺少可可视化的{subject}对象——仅仅含有数字和百分比是不够的。"
-            f"请换一份{subject}课件再试。"
+            f"没有从中提取到{subject}知识点。可能这份文档不属于可可视化的范畴，"
+            f"或缺少适合做动画的对象——仅仅含有数字和百分比是不够的。"
+            f"请换一份内容更适合的课件再试。"
         )
     return points
 
 
 def extract_points(course_text: str, domain: str = DEFAULT_DOMAIN) -> list[dict]:
-    """课件文本 -> [{title, description, level}, ...]"""
+    """课件文本 -> [{title, description, level[, domain]}, ...]
+
+    全能档（auto）会让 AI 逐条标注学科，domain 字段一路带到 UI 做分流。
+    """
     pack = get_pack(domain)
     text = course_text[:config.MAX_COURSETEXT_CHARS]
     raw = chat(pack.extract_system, text, temperature=0.3, max_tokens=3000)
-    return _parse_json_array(raw, subject=pack.subject)
+    return _parse_json_array(
+        raw, subject=pack.subject,
+        with_domain=(str(domain).strip().lower() == AUTO_DOMAIN))
 
 
 def plan_content(history: list[dict], course_text: str,

@@ -154,7 +154,7 @@ class SettingsDialog(QDialog):
         self.chk_auto_player.setChecked(
             st.value("auto_player_mode", True, type=bool))
         self.chk_cache.setChecked(cache.is_enabled())
-        ti = self.combo_theme.findData(st.value("ui_theme", "light", type=str))
+        ti = self.combo_theme.findData(st.value("ui_theme", "system", type=str))
         self.combo_theme.setCurrentIndex(ti if ti >= 0 else 0)
         fi = self.combo_font.findData(st.value("ui_font", "normal", type=str))
         self.combo_font.setCurrentIndex(fi if fi >= 0 else 0)

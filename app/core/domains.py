@@ -88,23 +88,80 @@ DSA = DomainPack(
     plan_system=prompt.plan_system_for("数据结构", prompt.PLAN_EXAMPLES_DSA),
 )
 
+# 「全能」不是第九门学科，而是一条会分流的通道：提取时让 AI 逐条标注学科，
+# 生成/缓存再按标注走对应包。它自己的提取提示词允许跨学科混提，生成用通用技法。
+AUTO = DomainPack(
+    key="auto",
+    label="全能（自动检测）",
+    subject="跨学科",
+    extract_system=prompt.EXTRACT_SYSTEM_AUTO,
+    generate_system=prompt.GENERATE_SYSTEM_AUTO,
+    fix_system=prompt.FIX_SYSTEM,
+    plan_system=prompt.PLAN_SYSTEM_AUTO,
+)
 
-# 顺序 = 界面上学科下拉的顺序：数学放第一（默认），其余按基础课顺序排
+# 检测到的"以上都不是"（化学/生物/经济…）落到这里，用同一套通用技法；
+# 不出现在下拉里——用户不需要手动选它，只有全能检测才会产出。
+OTHER = DomainPack(
+    key="other",
+    label="其他学科",
+    subject="其他学科",
+    extract_system=prompt.EXTRACT_SYSTEM_AUTO,
+    generate_system=prompt.GENERATE_SYSTEM_AUTO,
+    fix_system=prompt.FIX_SYSTEM,
+    plan_system=prompt.PLAN_SYSTEM_AUTO,
+)
+
+# 顺序 = 界面上学科下拉的顺序：数学放第一，全能放最后（但启动默认选全能）
 _PACKS: dict[str, DomainPack] = {
-    p.key: p for p in (MATH, PHYSICS, LINALG, PROB, DSA)
+    p.key: p for p in (MATH, PHYSICS, LINALG, PROB, DSA, AUTO, OTHER)
 }
 
+# 两套默认值，别混用：
+#   UI_DEFAULT_DOMAIN —— 新用户打开软件时下拉框选中的档；默认全能，跨学科课件
+#   不用手动切档就能逐条检测。
+#   DEFAULT_DOMAIN —— 内部兜底（未知 key、AI 漏标、纯对话无知识点时用哪门技法）。
+#   保持数学：这些场景没有检测结果，用最稳的数学包，而不是通用技法。
+UI_DEFAULT_DOMAIN = AUTO.key
 DEFAULT_DOMAIN = MATH.key
+AUTO_DOMAIN = AUTO.key
+OTHER_DOMAIN = OTHER.key
+
+# 不出现在下拉里的包：other 只作为全能检测的结果，auto 自己也不该被当成目标学科
+_HIDDEN_KEYS = frozenset((OTHER_DOMAIN,))
 
 
 def list_packs() -> list[DomainPack]:
-    """界面下拉的数据源（当前只有数学）。"""
-    return list(_PACKS.values())
+    """界面下拉的数据源：内置学科 + 全能通道。"""
+    return [p for p in _PACKS.values() if p.key not in _HIDDEN_KEYS]
 
 
 def get_pack(key: str | None) -> DomainPack:
     """按 key 取领域包；未知或为空时回落到数学，保证老调用不会炸。"""
     return _PACKS.get((key or "").strip().lower(), MATH)
+
+
+def normalize_key(key: str | None) -> str | None:
+    """把 AI 给出的学科标注收敛到合法 key；无法识别时返回 None。
+
+    AI 有时会填中文（"物理""线性代数"）或写成 "Auto"，这里一并兜住；
+    但绝不接受 "auto" 本身作为目标学科 —— 那会让生成环路又用回通用提示词。
+    """
+    k = (key or "").strip().lower()
+    if k in _PACKS and k != AUTO_DOMAIN:
+        return k
+    for p in _PACKS.values():
+        if p.key == AUTO_DOMAIN:
+            continue
+        if k == p.label.lower() or k == p.subject.lower():
+            return p.key
+    return None
+
+
+def label_for(key: str | None) -> str:
+    """学科 key → 界面文案（含 other / 未知）。"""
+    k = normalize_key(key)
+    return get_pack(k).label if k else "未识别学科"
 
 
 def register(pack: DomainPack):

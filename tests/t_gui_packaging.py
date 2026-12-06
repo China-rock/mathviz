@@ -16,7 +16,7 @@ sys.path.insert(0, ROOT)
 
 import importlib
 
-from app.core import config, renderer, texenv
+from app.core import config, diagnose, renderer, texenv
 
 ok = []
 tmp = Path(tempfile.mkdtemp(prefix="mvz_pack_"))
@@ -107,9 +107,24 @@ missing_ok, missing_msg = texenv.check()
 assert missing_ok is False, "系统无 LaTeX 时应判为不可用"
 assert "miktex.org" in missing_msg, f"引导里要有下载链接：{missing_msg[:60]}"
 assert "重启" in missing_msg, "要提醒装完重启（进程 PATH 还是旧的）"
+assert "Install missing packages on-the-fly" in missing_msg and "Yes" in missing_msg, \
+    "引导要写明安装向导里的具体选项名与取值，否则用户对英文界面无从下手"
+assert "超时" in missing_msg, "要说清漏勾的代价：无头渲染卡在看不见的弹窗直到超时"
+assert "Console" in missing_msg, "要给出装完忘勾时的补救路径，不必重装"
 texenv.shutil.which = real_which
 texenv.latex_dir = real_latex_dir
-ok.append("缺 LaTeX 时给出含下载链接与重启提示的引导")
+ok.append("缺 LaTeX 时给出含下载链接、具体勾选项、漏勾后果与补救路径的引导")
+
+# 事后诊断同样要指名道姓，不能只说一句「勾选自动安装缺失宏包」
+d_missing = diagnose.diagnose_text(
+    "FileNotFoundError: [WinError 2] The system cannot find the file specified: 'latex'")
+assert "on-the-fly" in d_missing and "Yes" in d_missing, \
+    f"找不到 LaTeX 的诊断要写明勾选项：{d_missing[:80]}"
+assert "超时" in d_missing, "找不到 LaTeX 的诊断要点出漏勾后果"
+d_package = diagnose.diagnose_text("Package amsmath.sty not found")
+assert "Console" in d_package and "on-the-fly" in d_package, \
+    f"缺宏包的诊断要给 Console 补救路径：{d_package[:80]}"
+ok.append("事后诊断写明 Install missing packages on-the-fly 与 Console 补救路径")
 
 # 装上之后（能探测到目录）就该判为可用 —— 验证"刚装完还没重启"的兜底
 texenv.shutil.which = lambda c, *a, **k: None
